@@ -113,6 +113,10 @@ of the call site rather than config, because who holds the files is the composer
       slot: 'onPicked',
       what: '`Upload.Picker` only. Called with every ref the picker is holding, each time that changes — a file finishing, or a chip taken off. The parent composer keeps the list; the picker only shows it.',
     },
+    {
+      slot: 'incoming',
+      what: '`Upload.Picker` only. Files that reached the composer another way, such as a screenshot pasted into `Chat` (its `attach` slot hands them over as `pasted`). Each new array is uploaded once, under the same limits as a picked file.',
+    },
   ],
 
   example: `import { Upload, fakeFiles } from 'golem-ui'
@@ -134,7 +138,12 @@ import 'golem-ui/styles.css'
 />
 
 // The same config, as the button a composer hosts:
-;<Upload.Picker config={config} adapters={{ files }} onPicked={setStaged} />`,
+;<Upload.Picker config={config} adapters={{ files }} onPicked={setStaged} />
+
+// Hosted in Chat, so a pasted screenshot uploads too:
+;<Chat config={chatConfig} adapters={{ chat }} attach={(stage, pasted) => (
+  <Upload.Picker config={config} adapters={{ files }} onPicked={stage} incoming={pasted} />
+)} />`,
 
   failureModes: `- **Invalid config.** Upload renders an error card instead of the drop zone, in dev and in prod,
   naming every field that failed. An \`accept\` entry that is not a MIME type is named by its

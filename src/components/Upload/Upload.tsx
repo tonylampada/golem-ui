@@ -13,6 +13,11 @@ export interface PickerSlots {
    * upload, or a chip being taken off. The parent composer keeps the list; the picker only shows it.
    */
   onPicked?: (refs: FileRef[]) => void
+  /**
+   * Files that arrived some other way than the button — a screenshot pasted into the composer
+   * hosting the picker. Each new array is uploaded once, under the same limits as a picked file.
+   */
+  incoming?: File[]
 }
 
 /** One file on its way up, or one that did not make it. */
@@ -591,6 +596,7 @@ function PickerButton({
   config,
   adapters,
   onPicked,
+  incoming,
 }: GolemProps<UploadConfig, UploadAdapters, PickerSlots>) {
   const [picked, setPicked] = useState<FileRef[]>([])
   const input = useRef<HTMLInputElement>(null)
@@ -610,6 +616,13 @@ function PickerButton({
   const countHeld = useCallback(() => picked.length, [picked])
 
   const { queue, add, dismiss } = useQueue(adapters.files, config, onUploaded, countHeld)
+  const addIncoming = useRef(add)
+  useEffect(() => {
+    addIncoming.current = add
+  })
+  useEffect(() => {
+    if (incoming?.length) addIncoming.current(incoming)
+  }, [incoming])
 
   return (
     <div data-golem-component="Upload.Picker" className="golem-upload-picker w-full">

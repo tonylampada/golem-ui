@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.4
+
+- `Chat` — pasting a file into the composer (a screenshot on Ctrl+V) attaches it. With an `attach`
+  slot the files are handed over as its second argument, `pasted`; `Upload.Picker` takes them as the
+  new per-use prop `incoming` and uploads them like picked files. With the built-in paperclip they
+  stage as chips. A screenshot's paste no longer drops into the draft; copied text that brought a file
+  along still pastes its text.
+
 ## 0.2.3
 
 - `Auth` — the member list reads on a phone. Each row is the whole name (wrapped, never cut), the

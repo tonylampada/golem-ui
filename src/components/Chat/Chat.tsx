@@ -14,8 +14,10 @@ export interface ChatSlots {
    * Replaces the built-in attach button and the staged-chip row above the composer. It is handed
    * `stage`, which is what the composer sends with the next message; `Upload.Picker` is what
    * belongs here, so an attachment comes from a real upload rather than a name and a size.
+   * `pasted` is the files last pasted into the composer (a screenshot on Ctrl+V), a new array each
+   * paste; hand it to `Upload.Picker`'s `incoming` so they upload like picked ones.
    */
-  attach?: (stage: (attachments: ChatAttachment[]) => void) => ReactNode
+  attach?: (stage: (attachments: ChatAttachment[]) => void, pasted?: File[]) => ReactNode
   /**
    * Turns recorded audio into text. Given it, and a browser with a microphone, the composer grows a
    * mic button that appends what was said to the draft; without it nothing is rendered. Chat never
@@ -329,6 +331,7 @@ function ChatPanel({
   const { messages, loadError } = useConversation(adapters.chat)
   const [draft, setDraft] = useState('')
   const [staged, setStaged] = useState<ChatAttachment[]>([])
+  const [pasted, setPasted] = useState<File[]>()
   // Bumped on every send, so a hosted picker remounts with nothing on it: the files went with the
   // message, and its chips would otherwise say they are still waiting to be sent.
   const [sent, setSent] = useState(0)
@@ -408,11 +411,21 @@ function ChatPanel({
     setCaretToEnd((n) => n + 1)
   }
 
+  /** The built-in paperclip's staging: a name and a size, nothing uploaded. */
+  const stageNames = (files: File[]) => {
+    const stamp = Date.now()
+    setStaged((current) => [
+      ...current,
+      ...files.map((file, index) => ({ id: `att-${stamp}-${index}`, name: file.name, size: file.size })),
+    ])
+  }
+
   const send = () => {
     const text = draft.trim()
     if (!text && staged.length === 0) return
     setDraft('')
     setStaged([])
+    setPasted(undefined)
     setSent((count) => count + 1)
     setSendError('')
     if (text.startsWith('/') && adapters.chat.runCommand) {
@@ -496,7 +509,7 @@ function ChatPanel({
 
       {attach ? (
         <div key={sent} className="shrink-0 border-t border-(--chat-line) px-3 pt-2">
-          {attach(setStaged)}
+          {attach(setStaged, pasted)}
         </div>
       ) : (
         staged.length > 0 && (
@@ -552,12 +565,7 @@ function ChatPanel({
               className="hidden"
               aria-label="Attach files"
               onChange={(event) => {
-                const files = [...(event.target.files ?? [])].map((file, index) => ({
-                  id: `att-${Date.now()}-${index}`,
-                  name: file.name,
-                  size: file.size,
-                }))
-                setStaged((current) => [...current, ...files])
+                stageNames([...(event.target.files ?? [])])
                 event.target.value = ''
               }}
             />
@@ -576,6 +584,15 @@ function ChatPanel({
           ref={composer}
           rows={1}
           value={draft}
+          onPaste={(event) => {
+            const files = [...event.clipboardData.files]
+            if (!files.length) return
+            // A screenshot carries no text: the paste is the file. Copied text that also brought a
+            // file (an image from a page) still pastes its text.
+            if (!event.clipboardData.getData('text/plain')) event.preventDefault()
+            if (attach) setPasted(files)
+            else stageNames(files)
+          }}
           onChange={(event) => {
             setDraft(event.target.value)
             setPickerClosed(false)

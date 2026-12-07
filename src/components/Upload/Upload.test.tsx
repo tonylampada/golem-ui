@@ -207,6 +207,25 @@ describe('Upload', () => {
     await waitFor(() => expect(onPicked.mock.calls.at(-1)![0]).toEqual([]))
   })
 
+  it('uploads files handed to it as incoming, once per array', async () => {
+    const files = fakeFiles({ uploadMs: 20 })
+    const onPicked = vi.fn()
+    const shot = fileOf('image.png', 'image/png', 2048)
+    const props = { config: config({ folder: 'chat', maxFiles: 4 }), adapters: { files }, onPicked }
+    const { rerender } = render(<Upload.Picker {...props} incoming={[shot]} />)
+
+    await waitFor(() => expect(onPicked.mock.calls.at(-1)![0]).toHaveLength(1))
+    expect((onPicked.mock.calls.at(-1)![0] as { name: string }[])[0]!.name).toBe('image.png')
+
+    // A re-render with the same array is not a second paste.
+    const incoming = [fileOf('other.png', 'image/png', 1024)]
+    rerender(<Upload.Picker {...props} incoming={incoming} />)
+    rerender(<Upload.Picker {...props} incoming={incoming} />)
+    await waitFor(() => expect(onPicked.mock.calls.at(-1)![0]).toHaveLength(2))
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(onPicked.mock.calls.at(-1)![0]).toHaveLength(2)
+  })
+
   it('renders an error card naming the accept entry that is not a MIME type', () => {
     render(<Upload {...examples.invalidConfig.props} />)
 

@@ -80,7 +80,7 @@ command with \`args\` keeps completing its one argument after the space. A sent 
     },
     {
       slot: 'attach',
-      what: 'Replaces the paperclip and the row of staged chips above the composer. It is called with `stage`, which is what the next message is sent with; `Upload.Picker` is what belongs here, so an attachment is a file that really went somewhere. Empty falls back to the built-in paperclip, which stages a name and a size and uploads nothing.',
+      what: 'Replaces the paperclip and the row of staged chips above the composer. It is called with `stage`, which is what the next message is sent with; `Upload.Picker` is what belongs here, so an attachment is a file that really went somewhere. Its second argument, `pasted`, is the files last pasted into the composer (a screenshot on Ctrl+V), a new array per paste: pass it to `Upload.Picker`\'s `incoming` and a paste uploads like a pick. Empty falls back to the built-in paperclip, which stages a name and a size and uploads nothing, pasted files included.',
     },
   ],
 

@@ -288,6 +288,50 @@ describe('Chat', () => {
     expect(sent[0]!.attachments).toEqual([{ id: 'f-3', name: 'fork-seals.jpg', size: 2048 }])
   })
 
+  it('hands a pasted screenshot to the attach slot and keeps it out of the draft', async () => {
+    const { adapter } = scriptedChat()
+    const seen: (File[] | undefined)[] = []
+    render(
+      <Chat
+        config={{ placeholder: 'Ask Golem…' }}
+        adapters={{ chat: adapter }}
+        attach={(_stage, pasted) => {
+          seen.push(pasted)
+          return null
+        }}
+      />,
+    )
+    await act(async () => {})
+
+    const shot = new File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' })
+    const box = screen.getByLabelText('Ask Golem…')
+    const event = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown }
+    event.clipboardData = { files: [shot], getData: () => '' }
+    act(() => {
+      box.dispatchEvent(event)
+    })
+
+    expect(seen.at(-1)).toEqual([shot])
+    expect(event.defaultPrevented).toBe(true)
+    expect(box).toHaveValue('')
+  })
+
+  it('stages a pasted file as a chip with the built-in paperclip', async () => {
+    const { adapter, sent } = scriptedChat()
+    render(<Chat config={{ placeholder: 'Ask Golem…' }} adapters={{ chat: adapter }} />)
+    await act(async () => {})
+
+    const shot = new File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' })
+    const event = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown }
+    event.clipboardData = { files: [shot], getData: () => '' }
+    act(() => {
+      screen.getByLabelText('Ask Golem…').dispatchEvent(event)
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(sent[0]!.attachments).toEqual([expect.objectContaining({ name: 'image.png', size: 3 })])
+  })
+
   it('renders an error card naming every invalid field instead of the conversation', () => {
     render(<Chat {...examples.invalidConfig.props} />)
 

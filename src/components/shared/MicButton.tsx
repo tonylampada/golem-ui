@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 
 /**
  * Turns recorded audio into text. golem-ui never knows which service is behind it; it rejects with
- * an Error whose message is shown to the person.
+ * an Error whose message is shown to the person. `signal` aborts when the answer is no longer
+ * wanted (a discarded take, a preview overtaken by the final text); honouring it is optional.
  */
-export type Transcriber = (audio: Blob) => Promise<string>
+export type Transcriber = (audio: Blob, options?: { signal?: AbortSignal }) => Promise<string>
 
 /** No microphone in this browser means no button at all, not a button that fails when tapped. */
 export function canRecord(): boolean {

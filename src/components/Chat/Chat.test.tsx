@@ -1,8 +1,9 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatAdapter, ChatMessage } from '../../adapters'
 import { fakeChat } from '../../adapters/fake'
+import { stubMicrophone } from '../../test/fakeMicrophone'
 import { Chat } from './Chat'
 import * as examples from './Chat.examples'
 
@@ -259,26 +260,33 @@ describe('Chat', () => {
     expect(screen.getByRole('textbox')).toHaveValue('A newer draft')
   })
 
-  it('sends what a hosted attach slot staged, and takes the paperclip away', async () => {
+  it('sends what a hosted attach slot staged, from the row the paperclip opens', async () => {
     const { adapter, sent } = scriptedChat()
+    const opened = vi.fn()
     render(
       <Chat
         config={{ placeholder: 'Ask Golem…' }}
         adapters={{ chat: adapter }}
         attach={(stage) => (
-          <button
-            type="button"
-            onClick={() => stage([{ id: 'f-3', name: 'fork-seals.jpg', size: 2048 }])}
-          >
-            Pick a file
-          </button>
+          <>
+            <input type="file" aria-label="Shop files" onClick={opened} />
+            <button
+              type="button"
+              onClick={() => stage([{ id: 'f-3', name: 'fork-seals.jpg', size: 2048 }])}
+            >
+              Pick a file
+            </button>
+          </>
         )}
       />,
     )
     await act(async () => {})
 
-    // The slot replaces the built-in paperclip rather than sitting beside it.
-    expect(screen.queryByRole('button', { name: 'Attach a file' })).not.toBeInTheDocument()
+    // The slot's row is put away at rest, so the composer is one line; the paperclip opens it, and
+    // with it the slot's own file input.
+    expect(screen.queryByRole('button', { name: 'Pick a file' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Attach a file' }))
+    expect(opened).toHaveBeenCalledOnce()
 
     await userEvent.click(screen.getByRole('button', { name: 'Pick a file' }))
     await userEvent.type(screen.getByLabelText('Ask Golem…'), 'here are the fork photos')
@@ -286,6 +294,8 @@ describe('Chat', () => {
 
     expect(sent).toHaveLength(1)
     expect(sent[0]!.attachments).toEqual([{ id: 'f-3', name: 'fork-seals.jpg', size: 2048 }])
+    // Sent: the row is put away again.
+    expect(screen.queryByRole('button', { name: 'Pick a file' })).not.toBeInTheDocument()
   })
 
   it('hands a pasted screenshot to the attach slot and keeps it out of the draft', async () => {
@@ -482,48 +492,119 @@ describe('Chat', () => {
     })
   })
 
-  describe('the microphone', () => {
-    const mic = () => screen.queryByRole('button', { name: 'Speak' })
+  describe('the sheet', () => {
+    const sheet = () => document.querySelector<HTMLElement>('[data-golem-chat-sheet]')!
 
-    /** Gives jsdom the two browser objects the button needs, and hands back the recorder it made. */
-    function stubMedia() {
-      const track = { stop: vi.fn() }
-      const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [track] })
-      Object.defineProperty(navigator, 'mediaDevices', {
-        value: { getUserMedia },
-        configurable: true,
-      })
-      const made: { stop: () => void; start: () => void; onstop?: () => void }[] = []
-      class FakeRecorder {
-        mimeType = 'audio/webm'
-        ondataavailable: ((event: { data: Blob }) => void) | null = null
-        onstop: (() => void) | null = null
-        constructor() {
-          made.push(this as unknown as (typeof made)[number])
-        }
-        start() {}
-        stop() {
-          this.ondataavailable?.({ data: new Blob(['x']) })
-          this.onstop?.()
-        }
-        static isTypeSupported() {
-          return true
-        }
+    it('is one line at rest, and opens once the field holds something', async () => {
+      render(<Chat config={{}} adapters={{ chat: scriptedChat().adapter }} />)
+      await flush()
+      expect(sheet()).toHaveAttribute('data-compact', '1')
+
+      await userEvent.type(screen.getByRole('textbox'), 'a')
+      expect(sheet()).toHaveAttribute('data-compact', '0')
+    })
+
+    it('sizes against the chat container: a tap lifts it to 60%, a drag takes the nearest stop', async () => {
+      const { container } = render(<Chat config={{}} adapters={{ chat: scriptedChat().adapter }} />)
+      await flush()
+      const chat = container.querySelector('[data-golem-component="Chat"]')!
+      Object.defineProperty(chat, 'offsetHeight', { value: 800, configurable: true })
+      const grab = screen.getByRole('separator', { name: 'Drag to resize, tap to toggle' })
+
+      fireEvent.pointerDown(grab, { clientY: 700 })
+      fireEvent.pointerUp(grab)
+      expect(sheet()).toHaveAttribute('data-manual', '1')
+      expect(sheet().style.getPropertyValue('--sheet-h')).toBe('480px')
+
+      // The next tap puts it back to resting.
+      fireEvent.pointerDown(grab, { clientY: 700 })
+      fireEvent.pointerUp(grab)
+      expect(sheet()).toHaveAttribute('data-manual', '0')
+
+      // Dragged up 330px from nothing (jsdom lays nothing out): 10px off the 40% stop, so it takes it.
+      fireEvent.pointerDown(grab, { clientY: 700 })
+      fireEvent.pointerMove(grab, { clientY: 370 })
+      expect(sheet().style.getPropertyValue('--sheet-h')).toBe('330px')
+      fireEvent.pointerUp(grab)
+      expect(sheet().style.getPropertyValue('--sheet-h')).toBe('320px')
+
+      // Sending puts it back to resting.
+      await userEvent.type(screen.getByRole('textbox'), 'done{Enter}')
+      expect(sheet()).toHaveAttribute('data-manual', '0')
+    })
+
+    it('pins the chat to the visible viewport while a keyboard is up under the field', async () => {
+      const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, scale: 1 })
+      vi.stubGlobal('visualViewport', viewport)
+      try {
+        const { container } = render(<Chat config={{}} adapters={{ chat: scriptedChat().adapter }} />)
+        await flush()
+        const chat = container.querySelector<HTMLElement>('[data-golem-component="Chat"]')!
+        const resize = (height: number) =>
+          act(() => {
+            viewport.height = height
+            viewport.dispatchEvent(new Event('resize'))
+          })
+
+        // Shorter with nothing focused is a window being resized, not a keyboard.
+        resize(508)
+        expect(chat).not.toHaveAttribute('data-kb')
+
+        resize(844)
+        await userEvent.click(screen.getByRole('textbox'))
+        resize(508)
+        expect(chat).toHaveAttribute('data-kb', '1')
+        expect(chat.style.getPropertyValue('--chat-vvh')).toBe('508px')
+
+        resize(844)
+        expect(chat).not.toHaveAttribute('data-kb')
+      } finally {
+        vi.unstubAllGlobals()
       }
-      vi.stubGlobal('MediaRecorder', FakeRecorder)
-      return { made, getUserMedia }
-    }
+    })
+
+    it('leaves the page alone with followKeyboard off', async () => {
+      const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, scale: 1 })
+      vi.stubGlobal('visualViewport', viewport)
+      try {
+        const { container } = render(
+          <Chat config={{ followKeyboard: false }} adapters={{ chat: scriptedChat().adapter }} />,
+        )
+        await flush()
+        await userEvent.click(screen.getByRole('textbox'))
+        act(() => {
+          viewport.height = 508
+          viewport.dispatchEvent(new Event('resize'))
+        })
+        expect(container.querySelector('[data-golem-component="Chat"]')).not.toHaveAttribute('data-kb')
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+  })
+
+  describe('the microphone', () => {
+    const micButton = () => screen.queryByRole('button', { name: 'Speak' })
+    const sheet = () => document.querySelector<HTMLElement>('[data-golem-chat-sheet]')!
+    let mic: ReturnType<typeof stubMicrophone>
 
     afterEach(() => {
-      vi.unstubAllGlobals()
+      mic?.restore()
       Reflect.deleteProperty(navigator, 'mediaDevices')
     })
 
+    /** Taps the mic and waits for the recording to be on, then lets the microphone hear a second. */
+    async function startTake() {
+      await userEvent.click(micButton()!)
+      await waitFor(() => expect(sheet()).toHaveAttribute('data-mic', 'rec'))
+      act(() => mic.speak(1))
+    }
+
     it('renders no button without a transcribe prop', async () => {
-      stubMedia()
+      mic = stubMicrophone()
       render(<Chat config={{}} adapters={{ chat: scriptedChat().adapter }} />)
       await flush()
-      expect(mic()).toBeNull()
+      expect(micButton()).toBeNull()
     })
 
     it('renders no button when the browser has no microphone', async () => {
@@ -535,49 +616,211 @@ describe('Chat', () => {
         />,
       )
       await flush()
-      expect(mic()).toBeNull()
+      expect(micButton()).toBeNull()
     })
 
-    it('records, transcribes, and appends the text to the draft', async () => {
-      const { made } = stubMedia()
+    it('puts the piece at the caret on stop, leaves the caret after it, and sends nothing', async () => {
+      mic = stubMicrophone()
+      const script = scriptedChat()
       const transcribe = vi.fn().mockResolvedValue('trued and back on')
-      render(
-        <Chat config={{}} adapters={{ chat: scriptedChat().adapter }} transcribe={transcribe} />,
-      )
+      render(<Chat config={{}} adapters={{ chat: script.adapter }} transcribe={transcribe} />)
       await flush()
-      const composer = screen.getByRole('textbox')
-      await userEvent.type(composer, 'the Kona wheel is')
+      const composer = screen.getByRole<HTMLTextAreaElement>('textbox')
+      await userEvent.type(composer, 'the Kona wheel is ready')
+      composer.setSelectionRange(14, 14)
 
-      await userEvent.click(mic()!)
-      await waitFor(() => expect(made).toHaveLength(1))
-      await act(async () => made[0]!.stop())
+      await startTake()
+      // The sheet lifts for the take, and the centre control is the stop button.
+      expect(sheet()).toHaveAttribute('data-compact', '0')
+      await userEvent.click(screen.getByRole('button', { name: 'Stop and edit' }))
 
-      await waitFor(() => expect(composer).toHaveValue('the Kona wheel is trued and back on'))
+      await waitFor(() => expect(composer).toHaveValue('the Kona wheel trued and back on is ready'))
+      expect(composer.selectionStart).toBe(32)
+      expect(composer).toHaveFocus()
+      expect(screen.getByRole('status')).toHaveTextContent('In the text')
       expect(transcribe).toHaveBeenCalledOnce()
       expect(transcribe.mock.calls[0]![0]).toBeInstanceOf(Blob)
-      // Nothing is sent by itself: the person still presses Send.
+      expect(transcribe.mock.calls[0]![0].type).toBe('audio/wav')
+      expect(mic.track.stop).toHaveBeenCalled()
+      expect(script.sent).toEqual([])
       expect(screen.queryByRole('alert')).toBeNull()
+
+      // Dictating again lands at the cursor, which the last take left after its piece.
+      transcribe.mockResolvedValue('the bike')
+      await startTake()
+      await userEvent.click(screen.getByRole('button', { name: 'Stop and edit' }))
+      await waitFor(() =>
+        expect(composer).toHaveValue('the Kona wheel trued and back on the bike is ready'),
+      )
     })
 
-    it('shows a rejected transcription in the error strip and clears it on the next keystroke', async () => {
-      const { made } = stubMedia()
+    it('writes the live words at the caret in the same field while the take is on', async () => {
+      mic = stubMicrophone()
+      vi.useFakeTimers()
+      try {
+        const transcribe = vi.fn().mockResolvedValue('trued and')
+        render(
+          <Chat config={{}} adapters={{ chat: scriptedChat().adapter }} transcribe={transcribe} />,
+        )
+        await act(async () => {})
+        const composer = screen.getByRole<HTMLTextAreaElement>('textbox')
+        fireEvent.change(composer, { target: { value: 'the wheel is. Done' } })
+        composer.setSelectionRange(12, 12)
+
+        fireEvent.click(micButton()!)
+        await act(() => vi.advanceTimersByTimeAsync(0))
+        const mirror = document.querySelector('[data-golem-chat-dictation]')!
+        expect(mirror).toHaveTextContent('the wheel is. Done')
+
+        act(() => mic.speak(1))
+        await act(() => vi.advanceTimersByTimeAsync(1600))
+        // One call per live chunk, and its words stand where the caret was.
+        expect(transcribe).toHaveBeenCalledOnce()
+        expect(mirror).toHaveTextContent('the wheel is trued and. Done')
+        // The draft itself is untouched until the take ends.
+        expect(composer).toHaveValue('the wheel is. Done')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('sends the draft with the piece in it when the take ends on send', async () => {
+      mic = stubMicrophone()
+      const script = scriptedChat()
       render(
         <Chat
           config={{}}
-          adapters={{ chat: scriptedChat().adapter }}
-          transcribe={() => Promise.reject(new Error('Speech service is down.'))}
+          adapters={{ chat: script.adapter }}
+          transcribe={async () => 'trued and back on'}
         />,
       )
       await flush()
-      await userEvent.click(mic()!)
-      await waitFor(() => expect(made).toHaveLength(1))
-      await act(async () => made[0]!.stop())
+      const composer = screen.getByRole('textbox')
+      await userEvent.type(composer, 'For the Kona ticket:')
 
+      await startTake()
+      await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+      await waitFor(() =>
+        expect(script.sent).toEqual([
+          { text: 'For the Kona ticket: trued and back on', attachments: undefined },
+        ]),
+      )
+      expect(composer).toHaveValue('')
+      expect(sheet()).toHaveAttribute('data-mic', 'idle')
+    })
+
+    it('sends on Enter and discards on Escape while a take is on', async () => {
+      mic = stubMicrophone()
+      const script = scriptedChat()
+      const transcribe = vi.fn().mockResolvedValue('back on the bike')
+      render(<Chat config={{}} adapters={{ chat: script.adapter }} transcribe={transcribe} />)
+      await flush()
+      const composer = screen.getByRole('textbox')
+      await userEvent.type(composer, 'keep this')
+
+      await startTake()
+      await userEvent.keyboard('{Escape}')
+      expect(sheet()).toHaveAttribute('data-mic', 'idle')
+      expect(mic.track.stop).toHaveBeenCalled()
+      expect(transcribe).not.toHaveBeenCalled()
+      expect(composer).toHaveValue('keep this')
+      expect(script.sent).toEqual([])
+
+      await startTake()
+      await userEvent.keyboard('{Enter}')
+      await waitFor(() => expect(script.sent.map((m) => m.text)).toEqual(['keep this back on the bike']))
+    })
+
+    it('throws the take away on the discard button', async () => {
+      mic = stubMicrophone()
+      const transcribe = vi.fn().mockResolvedValue('never used')
+      render(<Chat config={{}} adapters={{ chat: scriptedChat().adapter }} transcribe={transcribe} />)
+      await flush()
+
+      await startTake()
+      await userEvent.click(screen.getByRole('button', { name: 'Discard this take' }))
+
+      expect(sheet()).toHaveAttribute('data-mic', 'idle')
+      expect(transcribe).not.toHaveBeenCalled()
+      expect(screen.getByRole('textbox')).toHaveValue('')
+    })
+
+    it('keeps a take whose transcription failed, shows why, and asks again on stop', async () => {
+      mic = stubMicrophone()
+      const transcribe = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Speech service is down.'))
+        .mockResolvedValueOnce('back on the bike')
+      render(<Chat config={{}} adapters={{ chat: scriptedChat().adapter }} transcribe={transcribe} />)
+      await flush()
+
+      await startTake()
+      await userEvent.click(screen.getByRole('button', { name: 'Stop and edit' }))
       await waitFor(() =>
         expect(screen.getByRole('alert')).toHaveTextContent('Speech service is down.'),
       )
+      expect(screen.getByRole('status')).toHaveTextContent('Not transcribed')
+
+      await userEvent.click(screen.getByRole('button', { name: 'Stop and edit' }))
+      await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('back on the bike'))
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('says so when nothing was heard, until the next keystroke', async () => {
+      mic = stubMicrophone()
+      render(
+        <Chat config={{}} adapters={{ chat: scriptedChat().adapter }} transcribe={async () => ''} />,
+      )
+      await flush()
+
+      await startTake()
+      await userEvent.click(screen.getByRole('button', { name: 'Stop and edit' }))
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Nothing was heard.'))
+
       await userEvent.type(screen.getByRole('textbox'), 'a')
       expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('says the microphone could not be opened, in the app’s words', async () => {
+      mic = stubMicrophone()
+      mic.getUserMedia.mockRejectedValueOnce(new Error('Permission denied'))
+      render(
+        <Chat
+          config={{ labels: { micRefused: 'Não foi possível abrir o microfone.' } }}
+          adapters={{ chat: scriptedChat().adapter }}
+          transcribe={async () => 'never asked for'}
+        />,
+      )
+      await flush()
+
+      await userEvent.click(micButton()!)
+      await waitFor(() =>
+        expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível abrir o microfone.'),
+      )
+      expect(sheet()).toHaveAttribute('data-mic', 'idle')
+    })
+
+    it('names every control from the config', async () => {
+      mic = stubMicrophone()
+      render(
+        <Chat
+          config={{
+            micLabel: 'Ditar',
+            labels: { send: 'Enviar', attach: 'Anexar', stop: 'Parar e editar', edit: 'Editar', discard: 'Descartar' },
+          }}
+          adapters={{ chat: scriptedChat().adapter }}
+          transcribe={async () => 'never asked for'}
+        />,
+      )
+      await flush()
+      expect(screen.getByRole('button', { name: 'Enviar' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Anexar' })).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: 'Ditar' }))
+      await waitFor(() => expect(sheet()).toHaveAttribute('data-mic', 'rec'))
+      expect(screen.getByRole('button', { name: 'Parar e editar' })).toHaveTextContent('Editar')
+      expect(screen.getByRole('button', { name: 'Descartar' })).toBeInTheDocument()
     })
   })
 })

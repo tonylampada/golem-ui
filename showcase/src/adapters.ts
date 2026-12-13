@@ -1,6 +1,7 @@
 import {
   fakeBrain,
   fakeChat,
+  fakeTranscriber,
   fakeClock,
   fakeFiles,
   fakeIdentity,
@@ -151,6 +152,14 @@ export const chat = {
   // A source chip opens the Brain screen on the cited lines; the location rides in the hash query.
   openSource: (location: string) => navigation.go(`/brain?at=${encodeURIComponent(location)}`),
 }
+
+/**
+ * The mic in the chat, with no speech service behind it: the kit's fake hears nothing and writes
+ * this line from the bench, a few words for each second spoken. Nothing recorded leaves the page.
+ */
+export const transcribe = fakeTranscriber(
+  'The Kona rear wheel is trued and back on the bike. Tell the customer it is ready to collect after four, and add the spoke I replaced to the ticket.',
+)
 
 /** The shop's brain, the same OKF bundle the kit's Brain stories run on. */
 export const brain = fakeBrain(northgateBrain)

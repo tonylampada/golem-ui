@@ -5,7 +5,7 @@ import { ChatColumn } from './ChatColumn'
 import { AdapterDetail, AdaptersIndex } from './screens/Adapters'
 import { ApiIndex, ApiPage } from './screens/Api'
 import { authConfig } from './auth-config'
-import { brain, chat, clock, files, identity, navigation, records } from './adapters'
+import { brain, chat, clock, files, identity, navigation, records, transcribe } from './adapters'
 
 const SITE_URL = 'https://tonylampada.github.io/golem-ui/'
 
@@ -80,7 +80,7 @@ function screenFor(route: Route, user: User | null) {
               .map((screen) => ({ id: screen.path, label: screen.label, icon: screen.icon, href: screen.path })),
           }}
           adapters={{ identity, navigation }}
-          chat={<ChatColumn adapter={chat} files={files} />}
+          chat={<ChatColumn adapter={chat} files={files} transcribe={transcribe} />}
           canvas={<Canvas route={route} adapters={canvasAdapters} />}
           account={<Auth.AccountMenu config={authConfig} adapters={authAdapters} />}
         />

@@ -1,11 +1,19 @@
-import { Chat, Upload, type ChatAdapter, type FilesAdapter } from 'golem-ui'
+import { Chat, Upload, type ChatAdapter, type FilesAdapter, type Transcriber } from 'golem-ui'
 
 /**
  * The kit's `Chat`, wired to the showcase's streaming adapter, with `Upload.Picker` hosted in its
  * `attach` slot — so a chip on a message is a file that really went into the shop's folder and can
- * be opened from the Files screen afterwards.
+ * be opened from the Files screen afterwards. `transcribe` puts the mic in the composer.
  */
-export function ChatColumn({ adapter, files }: { adapter: ChatAdapter; files: FilesAdapter }) {
+export function ChatColumn({
+  adapter,
+  files,
+  transcribe,
+}: {
+  adapter: ChatAdapter
+  files: FilesAdapter
+  transcribe: Transcriber
+}) {
   return (
     <Chat
       config={{
@@ -17,7 +25,8 @@ export function ChatColumn({ adapter, files }: { adapter: ChatAdapter; files: Fi
         maxComposerLines: 6,
       }}
       adapters={{ chat: adapter }}
-      attach={(stage) => (
+      transcribe={transcribe}
+      attach={(stage, pasted) => (
         <Upload.Picker
           config={{
             folder: 'shop',
@@ -27,6 +36,7 @@ export function ChatColumn({ adapter, files }: { adapter: ChatAdapter; files: Fi
             capture: 'environment',
           }}
           adapters={{ files }}
+          incoming={pasted}
           onPicked={(refs) =>
             stage(refs.map((ref) => ({ id: ref.id, name: ref.name, size: ref.size })))
           }

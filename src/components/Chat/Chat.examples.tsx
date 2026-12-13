@@ -1,5 +1,6 @@
 import type { GolemProps } from '../../abi'
 import { fakeChat } from '../../adapters/fake'
+import { fakeTranscriber } from '../shared/fakeTranscriber'
 import type { ChatAdapter, ChatMessage } from '../../adapters'
 import type { ChatAdapters, ChatSlots } from './Chat'
 import type { ChatConfigInput } from './Chat.config'
@@ -173,7 +174,7 @@ export const conversationExample: ChatExample = {
 
 export const empty: ChatExample = {
   name: 'Empty',
-  summary: 'Before the first message: the empty-state line and a composer.',
+  summary: 'Before the first message: the empty-state line, and the composer at rest on one line.',
   viewportWidth: 380,
   props: {
     config: {
@@ -265,21 +266,52 @@ export const slashCommands: ChatExample = {
   },
 }
 
-/** A transcriber that recognizes nothing and takes 800ms about it, so the spinner is visible. */
-const fakeTranscribe = (_audio: Blob): Promise<string> =>
-  new Promise((resolve) =>
-    setTimeout(() => resolve('the Kona rear wheel is trued and back on'), 800),
-  )
+/** No speech service: the kit's fake writes this line, a few words for each second spoken. */
+const scriptedTranscribe = fakeTranscriber(
+  'The Kona rear wheel is trued and back on the bike. Tell her it is ready to collect after four, and add the spoke I replaced to the ticket.',
+)
 
 export const dictation: ChatExample = {
   name: 'Dictation',
   summary:
-    'With a `transcribe` function and a browser that has a microphone, the composer grows a mic: tap to record, tap to stop, Escape to discard, and the text is appended to the draft. Without the function there is no button.',
+    'With a `transcribe` function and a browser that has a microphone, the centre control is a mic. Tap it and speak: the sheet lifts and the words arrive at the caret, in the same field. ✕ discards, ■ keeps the text for editing, ↑ sends. This one runs the kit\u2019s `fakeTranscriber`, which writes a scripted line.',
   viewportWidth: 380,
   props: {
     config: { agentName: 'Golem', userName: 'Nadia', placeholder: 'Message Golem, or speak…' },
     adapters: conversationAdapters,
-    transcribe: fakeTranscribe,
+    transcribe: scriptedTranscribe,
+  },
+}
+
+export const localized: ChatExample = {
+  name: 'Labels in another language',
+  summary:
+    'Every word the composer shows or reads aloud comes from `placeholder`, `micLabel` and `labels`, so an app names them in its own language. Here, Portuguese.',
+  viewportWidth: 380,
+  props: {
+    config: {
+      agentName: 'Golem',
+      userName: 'Nadia',
+      placeholder: 'Escreva ou fale…',
+      emptyState: 'Nenhuma mensagem ainda.',
+      micLabel: 'Ditar',
+      labels: {
+        send: 'Enviar',
+        attach: 'Anexar um arquivo',
+        stop: 'Parar e editar',
+        edit: 'Editar',
+        discard: 'Descartar',
+        resize: 'Arraste para redimensionar',
+        listening: 'Ouvindo…',
+        transcribing: 'Transcrevendo…',
+        notTranscribed: 'Não transcrito',
+        landed: 'No texto',
+        nothingHeard: 'Nada foi ouvido.',
+        micRefused: 'Não foi possível abrir o microfone.',
+      },
+    },
+    adapters: emptyAdapters,
+    transcribe: scriptedTranscribe,
   },
 }
 
@@ -303,5 +335,6 @@ export const chatExamples = [
   live,
   slashCommands,
   dictation,
+  localized,
   invalidConfig,
 ]

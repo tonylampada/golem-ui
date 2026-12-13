@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { defineComponent, type GolemProps } from '../../abi'
-import type { ChatAdapter, ChatAttachment, ChatCommand, ChatMessage } from '../../adapters'
+import type { ChatAdapter, ChatAttachment, ChatMessage } from '../../adapters'
 import { chatConfigSchema, type ChatConfig } from './Chat.config'
 import { Markdown } from '../../lib/markdown'
-import { MicButton, canRecord, type Transcriber } from '../shared/MicButton'
+import type { Transcriber } from '../shared/MicButton'
+import { AttachmentChips, Composer, type AttachSlot } from './Composer'
 
 export interface ChatAdapters {
   chat: ChatAdapter
@@ -11,16 +12,18 @@ export interface ChatAdapters {
 
 export interface ChatSlots {
   /**
-   * Replaces the built-in attach button and the staged-chip row above the composer. It is handed
-   * `stage`, which is what the composer sends with the next message; `Upload.Picker` is what
-   * belongs here, so an attachment comes from a real upload rather than a name and a size.
+   * Replaces the staged-chip row inside the composer. It is handed `stage`, which is what the
+   * composer sends with the next message; `Upload.Picker` is what belongs here, so an attachment
+   * comes from a real upload rather than a name and a size. The row is put away at rest and opened
+   * by the composer's paperclip, which also opens the first file input inside the slot.
    * `pasted` is the files last pasted into the composer (a screenshot on Ctrl+V), a new array each
    * paste; hand it to `Upload.Picker`'s `incoming` so they upload like picked ones.
    */
-  attach?: (stage: (attachments: ChatAttachment[]) => void, pasted?: File[]) => ReactNode
+  attach?: AttachSlot
   /**
-   * Turns recorded audio into text. Given it, and a browser with a microphone, the composer grows a
-   * mic button that appends what was said to the draft; without it nothing is rendered. Chat never
+   * Turns recorded audio into text. Given it, and a browser with a microphone, the composer's
+   * centre control is a mic: the words arrive live at the caret, in the same field. It is called
+   * with a 16 kHz mono WAV, once per live chunk and once more with the whole take. Chat never
    * learns which speech service is behind the function.
    */
   transcribe?: Transcriber
@@ -28,43 +31,6 @@ export interface ChatSlots {
 
 /** How close to the bottom still counts as "reading the newest message". */
 const PIN_SLACK = 48
-
-/** A composer line that is a slash command: one line, leading `/`. */
-const SLASH_LINE = /^\/[^\n]*$/
-/** The command stage: one `/` token, no space yet. */
-const CMD_RE = /^\/\S*$/
-/** The argument stage: a complete name, whitespace, then the argument. A newline ends the picker. */
-const ARG_RE = /^(\/\S+)[^\S\n]+([^\n]*)$/
-
-interface SlashMatch {
-  name: string
-  description: string
-  /** The whole composer value a pick produces. Ends in a space when the command still wants its argument. */
-  insert: string
-}
-
-/**
- * What the picker shows for a composer value, after Bridge Commander's `slash.js`. Two stages: the
- * command name, then, for a command with `args`, its values. Everything after the name is one
- * argument matched whole, so a value with spaces stays reachable.
- */
-function slashMatches(value: string, commands: ChatCommand[]): SlashMatch[] {
-  if (CMD_RE.test(value))
-    return commands
-      .filter((c) => c.name.startsWith(value))
-      .map((c) => ({
-        name: c.name,
-        description: c.description,
-        insert: c.name + (c.args?.length ? ' ' : ''),
-      }))
-  const m = ARG_RE.exec(value)
-  const args = m && commands.find((c) => c.name === m[1])?.args
-  if (!m || !args?.length) return []
-  const q = m[2]!.toLowerCase()
-  return args
-    .filter((a) => a.value.toLowerCase().startsWith(q))
-    .map((a) => ({ name: a.value, description: a.description, insert: `${m[1]} ${a.value}` }))
-}
 
 function useConversation(adapter: ChatAdapter): { messages: ChatMessage[]; loadError: string } {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -121,6 +87,18 @@ function useStickToBottom(dependency: unknown) {
     if (element && pinned.current) element.scrollTop = element.scrollHeight
   }, [dependency])
 
+  // The composer is a sheet that changes height under the feed. A reader at the bottom stays
+  // there, so a message just sent is not left under the fold when the sheet lifts or settles.
+  useEffect(() => {
+    const element = feed.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) element.scrollTop = element.scrollHeight
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
   return { feed, onScroll }
 }
 
@@ -128,47 +106,6 @@ function useStickToBottom(dependency: unknown) {
 function hhmm(at: string): string {
   const match = /T(\d{2}:\d{2})/.exec(at)
   return match ? match[1]! : ''
-}
-
-function sizeLabel(bytes: number | undefined): string {
-  if (bytes == null) return ''
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function AttachmentChips({
-  attachments,
-  onRemove,
-}: {
-  attachments: ChatAttachment[]
-  onRemove?: (id: string) => void
-}) {
-  return (
-    <div className="mt-1.5 flex flex-wrap gap-1.5">
-      {attachments.map((file) => (
-        <span
-          key={file.id}
-          data-golem-chat-attachment={file.name}
-          className="inline-flex max-w-full items-center gap-1 rounded-full border border-(--chat-line2) bg-(--chat-panel2) px-2 py-0.5 text-xs text-(--chat-dim)"
-        >
-          <span aria-hidden="true">📄</span>
-          <span className="truncate">{file.name}</span>
-          {file.size != null && <span className="shrink-0 opacity-60">{sizeLabel(file.size)}</span>}
-          {onRemove && (
-            <button
-              type="button"
-              onClick={() => onRemove(file.id)}
-              aria-label={`Remove ${file.name}`}
-              className="shrink-0 opacity-60 hover:opacity-100"
-            >
-              ×
-            </button>
-          )}
-        </span>
-      ))}
-    </div>
-  )
 }
 
 /** `notes/tyres.md#L3-L5` → `tyres.md L3-5`: the chip's label. */
@@ -329,49 +266,18 @@ function ChatPanel({
   transcribe,
 }: GolemProps<ChatConfig, ChatAdapters, ChatSlots>) {
   const { messages, loadError } = useConversation(adapters.chat)
-  const [draft, setDraft] = useState('')
-  const [staged, setStaged] = useState<ChatAttachment[]>([])
-  const [pasted, setPasted] = useState<File[]>()
-  // Bumped on every send, so a hosted picker remounts with nothing on it: the files went with the
-  // message, and its chips would otherwise say they are still waiting to be sent.
-  const [sent, setSent] = useState(0)
   const [sendError, setSendError] = useState('')
-  const [micError, setMicError] = useState('')
-  // Bumped when a transcript lands, so the effect below puts the caret after the appended text.
-  const [caretToEnd, setCaretToEnd] = useState(0)
-  const composer = useRef<HTMLTextAreaElement>(null)
-  const fileInput = useRef<HTMLInputElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  // The visible viewport while a phone keyboard is up: the container is pinned to it (styles.css).
+  const [keyboard, setKeyboard] = useState<{ height: number; top: number } | null>(null)
+  const onKeyboard = useCallback((next: { height: number; top: number } | null) => {
+    setKeyboard((was) =>
+      was?.height === next?.height && was?.top === next?.top ? was : next,
+    )
+  }, [])
   // Slash commands and their replies live here, not in the adapter's conversation: `runCommand`
   // answers with text, and the rows follow whatever the adapter emits.
   const [commandRows, setCommandRows] = useState<ChatMessage[]>([])
-  const [commands, setCommands] = useState<ChatCommand[]>([])
-  const [selected, setSelected] = useState(0)
-  // Escape, or a pick that completes the line, closes the picker until the draft changes again.
-  const [pickerClosed, setPickerClosed] = useState(false)
-  const pickerWanted = Boolean(adapters.chat.commands) && !pickerClosed && SLASH_LINE.test(draft)
-  const matches = pickerWanted ? slashMatches(draft, commands) : []
-  const pickerOpen = matches.length > 0
-
-  useEffect(() => {
-    if (!pickerWanted) return
-    let live = true
-    void adapters.chat.commands!().then(
-      (next) => live && setCommands(next),
-      () => {},
-    )
-    return () => {
-      live = false
-    }
-    // Fetched each time a `/` line opens the picker, as the set changes when the agent changes.
-  }, [pickerWanted, adapters.chat])
-
-  const pick = (insert: string) => {
-    setDraft(insert)
-    setSelected(0)
-    // A pick ending in a space is a command still waiting for its argument: the picker stays open.
-    if (!insert.endsWith(' ')) setPickerClosed(true)
-    composer.current?.focus()
-  }
 
   // A message with no text yet is the agent taking its turn, and the thinking row says so better
   // than an empty bubble would.
@@ -388,45 +294,7 @@ function ChatPanel({
     `${visible.length}:${last?.text.length ?? 0}:${thinking}`,
   )
 
-  useLayoutEffect(() => {
-    const element = composer.current
-    if (!element) return
-    element.style.height = 'auto'
-    const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight) || 20
-    const max = lineHeight * config.maxComposerLines
-    element.style.height = `${Math.min(element.scrollHeight, max)}px`
-    element.style.overflowY = element.scrollHeight > max ? 'auto' : 'hidden'
-  }, [draft, config.maxComposerLines])
-
-  useLayoutEffect(() => {
-    if (!caretToEnd) return
-    const element = composer.current
-    if (!element) return
-    element.focus()
-    element.setSelectionRange(element.value.length, element.value.length)
-  }, [caretToEnd])
-
-  const appendTranscript = (text: string) => {
-    setDraft((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text))
-    setCaretToEnd((n) => n + 1)
-  }
-
-  /** The built-in paperclip's staging: a name and a size, nothing uploaded. */
-  const stageNames = (files: File[]) => {
-    const stamp = Date.now()
-    setStaged((current) => [
-      ...current,
-      ...files.map((file, index) => ({ id: `att-${stamp}-${index}`, name: file.name, size: file.size })),
-    ])
-  }
-
-  const send = () => {
-    const text = draft.trim()
-    if (!text && staged.length === 0) return
-    setDraft('')
-    setStaged([])
-    setPasted(undefined)
-    setSent((count) => count + 1)
+  const send = (text: string, staged: ChatAttachment[]) => {
     setSendError('')
     if (text.startsWith('/') && adapters.chat.runCommand) {
       const row = (id: string, body: string): ChatMessage => ({
@@ -469,7 +337,14 @@ function ChatPanel({
 
   return (
     <div
+      ref={panel}
       data-golem-component="Chat"
+      data-kb={keyboard ? '1' : undefined}
+      style={
+        keyboard
+          ? ({ '--chat-vvh': `${keyboard.height}px`, '--chat-vvt': `${keyboard.top}px` } as CSSProperties)
+          : undefined
+      }
       className="golem-chat flex h-full min-h-0 w-full flex-col bg-(--chat-bg) text-(--chat-text)"
     >
       <div
@@ -478,7 +353,7 @@ function ChatPanel({
         role="log"
         aria-label="Conversation"
         aria-live="polite"
-        className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3.5 [scrollbar-color:var(--chat-line2)_transparent] [scrollbar-width:thin]"
+        className="min-h-14 flex-1 space-y-2 overflow-y-auto px-3 py-3.5 [scrollbar-color:var(--chat-line2)_transparent] [scrollbar-width:thin]"
       >
         {visible.length === 0 && !thinking ? (
           <p className="flex h-full items-center justify-center p-6 text-center text-sm text-(--chat-faint)">
@@ -498,155 +373,16 @@ function ChatPanel({
         {thinking && <Thinking name={config.agentName} onStop={interrupt} />}
       </div>
 
-      {(loadError || sendError || micError) && (
-        <p
-          role="alert"
-          className="shrink-0 border-t border-(--chat-line) px-3 py-2 text-sm text-(--chat-danger)"
-        >
-          {loadError || sendError || micError}
-        </p>
-      )}
-
-      {attach ? (
-        <div key={sent} className="shrink-0 border-t border-(--chat-line) px-3 pt-2">
-          {attach(setStaged, pasted)}
-        </div>
-      ) : (
-        staged.length > 0 && (
-          <div className="shrink-0 border-t border-(--chat-line) px-3 pt-2">
-            <AttachmentChips
-              attachments={staged}
-              onRemove={(id) => setStaged((files) => files.filter((file) => file.id !== id))}
-            />
-          </div>
-        )
-      )}
-
-      <form
-        className="relative flex shrink-0 items-end gap-2 border-t border-(--chat-line) px-3 py-2.5"
-        onSubmit={(event) => {
-          event.preventDefault()
-          send()
-        }}
-      >
-        {pickerOpen && (
-          <div
-            role="listbox"
-            aria-label="Slash commands"
-            // Picking must not blur the composer.
-            onMouseDown={(event) => event.preventDefault()}
-            className="absolute right-3 bottom-full left-3 z-10 mb-1 max-h-56 overflow-y-auto rounded-[10px] border border-(--chat-line2) bg-(--chat-panel) py-1 shadow-lg"
-          >
-            {matches.map((match, index) => (
-              <button
-                key={match.insert}
-                type="button"
-                role="option"
-                aria-selected={index === Math.min(selected, matches.length - 1)}
-                onClick={() => pick(match.insert)}
-                className={`flex w-full items-baseline gap-3 px-3 py-1.5 text-left text-sm ${
-                  index === Math.min(selected, matches.length - 1)
-                    ? 'bg-(--chat-panel2) text-(--chat-text)'
-                    : 'text-(--chat-dim)'
-                }`}
-              >
-                <span className="shrink-0 font-mono text-(--chat-text)">{match.name}</span>
-                <span className="min-w-0 truncate text-xs">{match.description}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        {!attach && (
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              className="hidden"
-              aria-label="Attach files"
-              onChange={(event) => {
-                stageNames([...(event.target.files ?? [])])
-                event.target.value = ''
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => fileInput.current?.click()}
-              title="Attach a file"
-              aria-label="Attach a file"
-              className="flex size-[34px] shrink-0 items-center justify-center rounded-full border border-(--chat-line) bg-(--chat-panel2) text-[15px] text-(--chat-dim) transition-colors hover:border-(--chat-accent) hover:text-(--chat-text)"
-            >
-              📎
-            </button>
-          </>
-        )}
-        <textarea
-          ref={composer}
-          rows={1}
-          value={draft}
-          onPaste={(event) => {
-            const files = [...event.clipboardData.files]
-            if (!files.length) return
-            // A screenshot carries no text: the paste is the file. Copied text that also brought a
-            // file (an image from a page) still pastes its text.
-            if (!event.clipboardData.getData('text/plain')) event.preventDefault()
-            if (attach) setPasted(files)
-            else stageNames(files)
-          }}
-          onChange={(event) => {
-            setDraft(event.target.value)
-            setPickerClosed(false)
-            setSelected(0)
-            setMicError('')
-          }}
-          onKeyDown={(event) => {
-            // With the picker open, arrows move, Tab and Enter pick, Escape closes.
-            if (pickerOpen) {
-              const current = Math.min(selected, matches.length - 1)
-              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault()
-                const step = event.key === 'ArrowDown' ? 1 : matches.length - 1
-                setSelected((current + step) % matches.length)
-                return
-              }
-              if (event.key === 'Tab' || event.key === 'Enter') {
-                event.preventDefault()
-                pick(matches[current]!.insert)
-                return
-              }
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                setPickerClosed(true)
-                return
-              }
-            }
-            // Enter sends because the composer is a chat line, not a document; Shift+Enter is the
-            // deliberate line break. `isComposing` guards an IME candidate being accepted.
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault()
-              send()
-            }
-          }}
-          placeholder={config.placeholder}
-          aria-label={config.placeholder}
-          className="min-w-0 flex-1 resize-none rounded-[10px] border border-(--chat-line) bg-(--chat-panel) px-3 py-2 text-[15px] leading-6 text-(--chat-text) outline-none transition-[border-color,box-shadow] placeholder:text-(--chat-faint) focus:border-(--chat-accent) focus:shadow-[0_0_0_3px_var(--chat-accent-soft)]"
-        />
-        {transcribe && canRecord() && (
-          <MicButton
-            transcribe={transcribe}
-            onText={appendTranscript}
-            label={config.micLabel}
-            onError={setMicError}
-          />
-        )}
-        <button
-          type="submit"
-          className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-(--chat-accent) text-sm font-medium text-white transition-opacity hover:opacity-85"
-        >
-          <span aria-hidden="true">➤</span>
-          <span className="sr-only">Send</span>
-        </button>
-      </form>
+      <Composer
+        config={config}
+        chat={adapters.chat}
+        attach={attach}
+        transcribe={transcribe}
+        panel={panel}
+        onKeyboard={onKeyboard}
+        error={loadError || sendError}
+        onSend={send}
+      />
     </div>
   )
 }

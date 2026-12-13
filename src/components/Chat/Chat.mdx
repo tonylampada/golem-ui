@@ -1,6 +1,6 @@
 import { Meta, Canvas } from '@storybook/addon-docs/blocks'
 import { ConfigTable } from '../../../docs/ConfigTable'
-import { AdapterTable, CodeBlock, Prose, SlotTable } from '../../../docs/Prose'
+import { AdapterTable, CodeBlock, DocBlocks, Prose, SlotTable } from '../../../docs/Prose'
 import { chatConfigSchema } from './Chat.config'
 import { chatDocs } from './Chat.docs'
 import * as ChatStories from './Chat.stories'
@@ -20,6 +20,8 @@ import * as ChatStories from './Chat.stories'
 ## The configuration object
 
 <ConfigTable schema={chatConfigSchema} />
+
+<DocBlocks blocks={chatDocs.configNotes} />
 
 ## The adapters it needs
 
@@ -50,9 +52,13 @@ Type `/` in this one: the picker completes the adapter's commands and their argu
 
 <Canvas of={ChatStories.SlashCommands} />
 
-Hand Chat a `transcribe` function and the composer grows a microphone; hand it none and there is no button at all. This one runs a fake transcriber that answers after 800ms:
+Hand Chat a `transcribe` function and the composer's centre control is a microphone; hand it none and there is no mic at all. Tap it and speak: the sheet lifts and the words arrive at the caret. This one runs the kit's `fakeTranscriber`, which writes a scripted line, a few words for each second it hears:
 
 <Canvas of={ChatStories.Dictation} />
+
+Every word the composer shows comes from the config, so an app names the controls in its own language:
+
+<Canvas of={ChatStories.Localized} />
 
 Every state at once, with the Stop pill on the thinking row that an adapter earns by providing `interrupt`:
 

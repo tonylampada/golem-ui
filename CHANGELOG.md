@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0
+
+- `Chat` — the composer is a bottom sheet, one field for the keyboard and the voice.
+  - **The sheet.** At rest it is one line with 44px controls: paperclip, field, mic, send. A grabber
+    drags it to any height, with soft stops at 40%, 60% and 85% of the Chat container (not the
+    window); a tap on the grabber toggles 60%. The field is set at 18px, 20px on a phone.
+  - **Dictation.** With `transcribe`, the mic is the centre control. Live words arrive at the caret
+    in the same field; ✕ discards, ■ keeps the text for editing with the caret after the piece, ↑
+    sends. The next take lands at the cursor. Escape discards and Enter sends while a take is on.
+  - **The keyboard.** While a phone keyboard is up, Chat pins itself to `visualViewport`, so the
+    composer sits on the keyboard. `followKeyboard: false` turns that off.
+  - **Keys are unchanged:** Enter sends, Shift+Enter breaks the line.
+  - **Config, all optional:** `labels` (every word the composer shows, for apps in another
+    language) and `followKeyboard`. `micLabel` still names the mic at rest.
+  - **`transcribe` is called differently.** It now receives 16 kHz mono `audio/wav`, once per live
+    chunk (about every 1.5s) and once more with the whole take, where it used to receive one
+    `audio/webm` blob. Its second argument is an optional `{ signal }`. A transcriber that reads the
+    type off `audio.type` needs no change.
+  - **The `attach` slot moved.** Its row sits inside the sheet and is put away at rest; the
+    composer's paperclip opens it and clicks the first file input inside it. The paperclip is no
+    longer replaced by the slot.
+- `fakeTranscriber(script)` — a transcriber with no speech service, for stories, demos and tests.
+- `MicButton` is still exported; `Chat` no longer uses it.
+
 ## 0.2.4
 
 - `Chat` — pasting a file into the composer (a screenshot on Ctrl+V) attaches it. With an `attach`

@@ -70,7 +70,10 @@ signs the entry with whoever is signed in, so a line added there is on Today the
 `/files` is `Upload` on the `shop` folder, and the picker in the chat composer is the same component
 on the same folder: `showcase/src/ChatColumn.tsx` hosts `Upload.Picker` in `Chat`'s `attach` slot, so
 a chip on a chat message is a file that really went into the shop's folder and is on `/files` the
-moment you go there. The seeded files are the ones the shop log already attaches — the same ids —
+moment you go there. The paperclip in the composer opens that picker's row. The mic beside it runs
+on `fakeTranscriber` (`transcribe` in `src/adapters.ts`): it hears nothing and writes a scripted line
+from the bench, a few words for each second spoken, so dictation can be tried with no speech
+service and no audio leaving the page. The seeded files are the ones the shop log already attaches — the same ids —
 and every picture in them is drawn by `placeholderImage` when the page loads, a few hundred bytes of
 SVG apiece. There are no photographs in this repository.
 
